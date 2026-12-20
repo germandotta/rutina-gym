@@ -104,3 +104,24 @@ legado, ya no se usa).
 - Prefiere prosa a listas salvo que el formato lo justifique.
 - Corrige errores rápido y espera que el asistente actúe sobre la corrección
   sin re-explicar de más.
+
+## Versión 3 (`entreno-v03.html`) — sesiones y catálogo editables
+`entreno-v02.html` NO se tocó; v03 es un archivo aparte (manifest propio: `config/manifest-v03.json`).
+- **Catálogo**: `BASE_CATALOG` (35 ejercicios únicos sacados de las 63 entradas de v02) + ediciones
+  guardadas en `entreno3_catalogo` (un registro completo por id, con `updatedAt`). Cada ejercicio:
+  nombre, emoji, categoría, series, reps, descanso, tipo de registro (nada / peso kg-lb / otra carga /
+  cinta), contador, timer, instrucciones, imagen (ruta de `img/` o foto subida desde la galería).
+- **Sesiones**: `entreno3_sesiones`. Se pueden crear, renombrar, duplicar, eliminar, activar/desactivar
+  (toggle) y editar (agregar desde el catálogo, quitar, mover con flechas). Solo las activas
+  son pestañas. Abre la última usada si sigue activa. Los ids lunes/miercoles/viernes/fullbody/rodilla
+  se conservan, así que las filas viejas del Sheet siguen mapeando.
+- **Ediciones valen para todas las sesiones** (son del ejercicio, no de la sesión).
+- **Sheet**: script versión 3 (ver `apps-script-actual.gs`), pestañas nuevas `Sesiones`, `Catálogo` e
+  `Imágenes`. Por cada registro gana el `updatedAt` más nuevo; los borrados quedan como `deleted:true`.
+  La app solo envía si el script responde `version >= 3`. Las fotos se achican a ~40.000 caracteres
+  (límite de celda: 50.000).
+- **Registros**: no se tocan. Historial por ejercicio en `entreno3_hist_<id>`, reconstruido desde el Sheet
+  por nombre en todas las sesiones (un ejercicio repetido en varias sesiones comparte historial).
+  Si se renombra un ejercicio, el nombre anterior queda como `alias` para no perder el vínculo con filas viejas.
+- v02 y v03 comparten el mismo localStorage: lo nuevo usa prefijo `entreno3_`; el plan, los días
+  entrenados y la preferencia kg/lb se comparten a propósito.

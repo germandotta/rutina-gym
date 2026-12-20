@@ -19,13 +19,82 @@
 // Series | Reps. Se pueden editar a mano en Series y Reps (no cambiar el Id). La app las
 // envía con el día "__ejercicios__". doGet devuelve además "version": 2; la app solo
 // manda configuración de ejercicios si ve esa versión.
+//
+// Versión 3 (entreno-v03.html): sesiones, catálogo de ejercicios e imágenes. Tres pestañas
+// más, que se crean solas: "Sesiones", "Catálogo" e "Imágenes". Una fila por id; la última
+// columna guarda el registro completo en JSON (es lo que lee la app, el resto es para
+// mirar). No editar esa columna a mano. La app las envía con los días "__sesion__",
+// "__catalogo__" y "__imagen__". "Ejercicios" (versión 2) sigue funcionando para entreno-v02.html.
 
-const VERSION = 2;
+const VERSION = 3;
 const HOJA_PLAN = 'Plan';
 const HOJA_EJERCICIOS = 'Ejercicios';
-const HOJAS_AUXILIARES = [HOJA_PLAN, HOJA_EJERCICIOS];
+const HOJA_SESIONES = 'Sesiones';
+const HOJA_CATALOGO = 'Catálogo';
+const HOJA_IMAGENES = 'Imágenes';
+const HOJAS_AUXILIARES = [HOJA_PLAN, HOJA_EJERCICIOS, HOJA_SESIONES, HOJA_CATALOGO, HOJA_IMAGENES];
 const DIA_PLAN = '__plan__';
 const DIA_EJERCICIOS = '__ejercicios__';
+const MAX_CELDA = 49000; // Sheets admite 50.000 caracteres por celda
+
+// Tablas versión 3: día especial -> pestaña, cabecera, validación y columnas legibles.
+// La última columna de cada una es el JSON completo.
+const TABLAS = {
+  '__sesion__': {
+    hoja: HOJA_SESIONES,
+    cabecera: ['Id', 'Nombre', 'Activa', 'Ejercicios', 'Actualizado', 'Datos (JSON)'],
+    valida: o => typeof o.nombre === 'string' && Array.isArray(o.ejercicios),
+    fila: (id, o, json) => [id, o.nombre, o.deleted ? 'eliminada' : (o.activa ? 'sí' : 'no'), String(o.ejercicios.length), fechaHora(o.updatedAt), json]
+  },
+  '__catalogo__': {
+    hoja: HOJA_CATALOGO,
+    cabecera: ['Id', 'Nombre', 'Categoría', 'Series', 'Reps', 'Estado', 'Actualizado', 'Datos (JSON)'],
+    valida: o => typeof o.name === 'string',
+    fila: (id, o, json) => [id, o.name, String(o.categoria || ''), String(o.sets || ''), String(o.reps || ''), o.deleted ? 'eliminado' : (o.oculto ? 'oculto' : ''), fechaHora(o.updatedAt), json]
+  },
+  '__imagen__': {
+    hoja: HOJA_IMAGENES,
+    cabecera: ['Id', 'Actualizado', 'Datos (JSON)'],
+    valida: o => typeof o.data === 'string',
+    fila: (id, o, json) => [id, fechaHora(o.updatedAt), json]
+  }
+};
+
+function fechaHora(ms) {
+  const n = Number(ms);
+  return n > 1000 ? Utilities.formatDate(new Date(n), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : '';
+}
+
+function hojaTabla(t) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let h = ss.getSheetByName(t.hoja);
+  if (!h) {
+    const previa = ss.getActiveSheet();
+    h = ss.insertSheet(t.hoja);
+    h.getRange(1, 1, 1, t.cabecera.length).setValues([t.cabecera]);
+    ss.setActiveSheet(previa);
+  }
+  return h;
+}
+
+// Una fila por id (columna A): actualiza si existe, si no agrega. Todo como texto.
+function guardarEnTabla(t, id, objeto) {
+  const json = JSON.stringify(objeto);
+  const h = hojaTabla(t);
+  const ids = h.getRange(1, 1, Math.max(h.getLastRow(), 1), 1).getValues().map(r => textoCelda(r[0]));
+  let fila = ids.indexOf(id) + 1;
+  if (fila < 2) fila = Math.max(h.getLastRow(), 1) + 1;
+  h.getRange(fila, 1, 1, t.cabecera.length).setNumberFormat('@').setValues([t.fila(id, objeto, json)]);
+}
+
+// [{id, json}] de una tabla; el JSON está en la última columna.
+function leerTabla(t) {
+  const h = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t.hoja);
+  if (!h) return [];
+  return h.getDataRange().getValues().slice(1)
+    .map(r => ({ id: textoCelda(r[0]), json: textoCelda(r[t.cabecera.length - 1]) }))
+    .filter(e => e.id && e.json);
+}
 
 // Hoja de registros: la activa de siempre, salvo que una pestaña auxiliar ("Plan" o
 // "Ejercicios") haya quedado activa (por ejemplo al crearse sola); en ese caso, la
@@ -137,6 +206,12 @@ function doGet(e) {
   leerEjercicios().forEach(e => {
     data.push({ Fecha: 'config', Hora: '', 'Día': DIA_EJERCICIOS, Ejercicio: e.id, Carga: JSON.stringify({ sets: e.sets, reps: e.reps }), Reps: '—', Completado: '' });
   });
+  // Versión 3: sesiones, catálogo e imágenes, una fila por id con su JSON.
+  Object.keys(TABLAS).forEach(dia => {
+    leerTabla(TABLAS[dia]).forEach(e => {
+      data.push({ Fecha: 'config', Hora: '', 'Día': dia, Ejercicio: e.id, Carga: e.json, Reps: '—', Completado: '' });
+    });
+  });
   return respuesta({ ok: true, version: VERSION, data });
 }
 
@@ -164,6 +239,24 @@ function doPost(e) {
       return respuesta({ ok: true, plan: true });
     } catch (err) {
       return respuesta({ ok: false, error: 'plan invalido' });
+    }
+  }
+
+  // Sesiones, catálogo e imágenes (versión 3): a su pestaña, nunca al log.
+  if (TABLAS[data.dia]) {
+    try {
+      const t = TABLAS[data.dia];
+      const id = String(data.ejercicio || '').trim();
+      const json = String(data.carga || '');
+      const objeto = JSON.parse(json);
+      if (!id || id.length > 80 || !objeto || typeof objeto !== 'object' || json.length > MAX_CELDA ||
+          !(Number(objeto.updatedAt) > 0) || !t.valida(objeto)) {
+        return respuesta({ ok: false, error: 'registro invalido' });
+      }
+      guardarEnTabla(t, id, objeto);
+      return respuesta({ ok: true, guardado: data.dia });
+    } catch (err) {
+      return respuesta({ ok: false, error: 'registro invalido' });
     }
   }
 
